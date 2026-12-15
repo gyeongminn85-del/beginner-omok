@@ -4,12 +4,15 @@ import javafx.animation.Interpolator; // 애니메이션의 속도 변화를 정
 import javafx.animation.KeyFrame; // 애니메이션의 시간 지점을 나타낸다.
 import javafx.animation.KeyValue; // 해당 시간에 도달할 값을 나타낸다.
 import javafx.animation.Timeline; // 여러 시간 지점을 연결해 움직임을 만든다.
+// [추가] 착수 소리
+import javafx.scene.media.AudioClip; // WAV 착수 소리를 재생한다.
 import javafx.geometry.Bounds; // 회전한 보드가 차지하는 크기를 확인한다.
 import javafx.geometry.Point3D; // 마우스로 선택한 3D 위치를 나타낸다.
 import javafx.scene.AmbientLight; // 전체 보드를 밝게 비춘다.
 import javafx.scene.Group; // 여러 3D 도형을 한 묶음으로 만든다.
 import javafx.scene.Node; // 선택한 도형을 저장하는 공통 타입이다.
 import javafx.scene.PerspectiveCamera; // 멀리 있는 물체를 작게 보여 주는 카메라이다.
+import javafx.scene.PointLight; // 한쪽에서 돌 표면을 비춘다.
 import javafx.scene.SceneAntialiasing; // 도형 가장자리를 부드럽게 표시한다.
 import javafx.scene.SubScene; // 일반 화면 안에 3D 화면을 넣는다.
 import javafx.scene.input.MouseButton; // 마우스의 왼쪽 버튼인지 확인한다.
@@ -28,6 +31,8 @@ import javafx.util.Duration; // 애니메이션 시간을 정한다.
 public class BoardView extends StackPane { // 일반 화면 안에 3D 보드를 배치하는 영역이다.
     private final double CELL = 22; // 격자 사이의 거리이다.
     private final double RADIUS = 10; // 돌의 반지름이다.
+    private final double STONE_FLATNESS = 0.58; // 납작한 돌의 높이 비율이다.
+    private final double STONE_HEIGHT = RADIUS * 2 * STONE_FLATNESS; // 돌 한 층의 높이이다.
     private OmokApp app; // 사용자가 클릭하면 화면 담당 클래스에 알려 준다.
     private OmokGame game; // 그려야 할 돌의 정보를 읽는다.
     private Group world = new Group(); // 나무판과 돌을 함께 회전시키는 묶음이다.
@@ -37,8 +42,9 @@ public class BoardView extends StackPane { // 일반 화면 안에 3D 보드를 
     private Rotate rotateY = new Rotate(-18, Rotate.Y_AXIS); // 좌우 회전이다.
     private PerspectiveCamera camera = new PerspectiveCamera(true); // 3D 화면을 보는 카메라이다.
     private Box wood; // 클릭할 수 있는 나무판이다.
-    private Sphere preview = new Sphere(RADIUS); // 다음 돌이 놓일 곳을 보여 준다.
+    private Sphere preview = new Sphere(RADIUS, 32); // 다음 돌이 놓일 곳을 보여 준다.
     private SubScene scene3d; // 실제 3D 장면이다.
+    private final AudioClip placeSound = new AudioClip(getClass().getResource("/beginner/place.wav").toExternalForm()); // 착수 소리이다.
     private Timeline drop; // 현재 돌 낙하 애니메이션이다.
     private Timeline rotation; // 현재 시점 전환 애니메이션이다.
     private double pressX; // 누르기 시작한 가로 좌표이다.
@@ -59,11 +65,17 @@ public class BoardView extends StackPane { // 일반 화면 안에 3D 보드를 
         makeBoard(); // 나무판과 격자선을 만든다.
         world.getChildren().addAll(stones, marks, preview); // 돌과 표시를 보드에 올린다.
         world.getTransforms().addAll(rotateX, rotateY); // 두 방향의 회전을 적용한다.
+        preview.setScaleY(STONE_FLATNESS); // 미리보기에도 납작한 모양을 적용한다.
         preview.setOpacity(0.35); // 미리보기 돌을 반투명하게 만든다.
         preview.setMouseTransparent(true); // 미리보기가 마우스 선택을 가로채지 않게 한다.
         preview.setVisible(false); // 처음에는 미리보기를 숨긴다.
         marks.setMouseTransparent(true); // 승리 표시도 마우스 선택에서 제외한다.
-        Group sceneRoot = new Group(world, new AmbientLight(Color.WHITE)); // 보드와 조명을 묶는다.
+        AmbientLight fillLight = new AmbientLight(Color.color(0.38, 0.38, 0.42)); // 그림자 쪽도 은은하게 밝힌다.
+        PointLight keyLight = new PointLight(Color.WHITE); // 돌에 곡면 하이라이트를 만든다.
+        keyLight.setTranslateX(-150);
+        keyLight.setTranslateY(-220);
+        keyLight.setTranslateZ(-180);
+        Group sceneRoot = new Group(world, fillLight, keyLight); // 보드와 조명을 묶는다.
         scene3d = new SubScene(sceneRoot, 900, 550, true, SceneAntialiasing.BALANCED); // 깊이가 있는 장면을 만든다.
         scene3d.setFill(Color.web("#f1ede6")); // 보드 뒤의 배경색이다.
         scene3d.setCamera(camera); // 이 장면에 카메라를 연결한다.
@@ -84,7 +96,7 @@ public class BoardView extends StackPane { // 일반 화면 안에 3D 보드를 
     }
 
     private double stoneY(int floor) { // 층 번호를 돌 중심의 높이로 바꾼다.
-        return -5 - RADIUS - floor * CELL; // JavaFX는 음수 방향이 위쪽이다.
+        return -5 - STONE_HEIGHT / 2 - floor * STONE_HEIGHT; // 납작한 돌을 층마다 맞닿게 쌓는다.
     }
 
     private void makeBoard() { // 나무판과 격자를 만든다.
@@ -118,13 +130,17 @@ public class BoardView extends StackPane { // 일반 화면 안에 3D 보드를 
         }
     }
 
+    private PhongMaterial stoneMaterial(int color) {
+        Color paint = color == 1 ? Color.web("#17171b") : Color.web("#f2ead7");
+        PhongMaterial material = new PhongMaterial(paint);
+        material.setSpecularColor(color == 1 ? Color.LIGHTGRAY : Color.WHITE);
+        material.setSpecularPower(color == 1 ? 30 : 52);
+        return material;
+    }
     private Sphere makeStone(int x, int y, int z, int color) { // 지정한 위치에 돌 하나를 만든다.
-        Sphere stone = new Sphere(RADIUS, 20); // 둥근 돌이다. 20은 표면을 나누는 정도이다.
-        Color paint = Color.WHITE; // 기본값은 백돌의 색이다.
-        if (color == 1) { // 흑돌을 만드는 경우이다.
-            paint = Color.web("#252530"); // 완전한 검정 대신 약간 밝은 색을 쓴다.
-        }
-        stone.setMaterial(new PhongMaterial(paint)); // 돌의 표면 색을 적용한다.
+        Sphere stone = new Sphere(RADIUS, 32); // 매끄러운 둥근 돌이다.
+        stone.setScaleY(STONE_FLATNESS); // 위아래로 납작한 바둑돌 모양이다.
+        stone.setMaterial(stoneMaterial(color)); // 실제 돌과 같은 색과 광택을 적용한다.
         stone.setTranslateX(position(x)); // 가로 위치를 정한다.
         stone.setTranslateY(stoneY(y)); // 층에 맞는 높이를 정한다.
         stone.setTranslateZ(position(z)); // 앞뒤 위치를 정한다.
@@ -151,6 +167,7 @@ public class BoardView extends StackPane { // 일반 화면 안에 3D 보드를 
     }
 
     public void animateStone(int x, int y, int z, int color) { // 새 돌이 떨어지는 모습을 만든다.
+        placeSound.play(); // 착수 입력 직후 소리를 재생한다.
         Sphere stone = makeStone(x, y, z, color); // 마지막 돌의 모양을 만든다.
         stones.getChildren().add(stone); // 기존 돌 위에 새 돌을 추가한다.
         double end = stoneY(y); // 착지할 높이이다.
@@ -159,7 +176,11 @@ public class BoardView extends StackPane { // 일반 화면 안에 3D 보드를 
         fitCamera(); // 추가된 돌까지 화면에 들어오게 한다.
         drop = new Timeline(); // 낙하를 재생할 타임라인을 만든다.
         drop.getKeyFrames().add(new KeyFrame(Duration.ZERO, new KeyValue(stone.translateYProperty(), end - 160))); // 위에서 출발한다.
-        drop.getKeyFrames().add(new KeyFrame(Duration.millis(300), new KeyValue(stone.translateYProperty(), end, Interpolator.EASE_IN))); // 바닥으로 떨어진다.
+        drop.getKeyFrames().add(new KeyFrame(Duration.millis(300), e -> {
+            // [추가] 착지 소리와 시각 효과
+
+            playPlaceEffect(x, y, z, stone); // 착지 팝과 먼지 퍼프를 보여 준다.
+        }, new KeyValue(stone.translateYProperty(), end, Interpolator.EASE_IN))); // 바닥으로 떨어진다.
         drop.getKeyFrames().add(new KeyFrame(Duration.millis(420), new KeyValue(stone.translateYProperty(), end - 12))); // 한 번 튀어 오른다.
         drop.getKeyFrames().add(new KeyFrame(Duration.millis(520), new KeyValue(stone.translateYProperty(), end))); // 다시 착지한다.
         drop.getKeyFrames().add(new KeyFrame(Duration.millis(590), new KeyValue(stone.translateYProperty(), end - 4))); // 작게 한 번 더 튄다.
@@ -172,6 +193,35 @@ public class BoardView extends StackPane { // 일반 화면 안에 3D 보드를 
         drop.play(); // 애니메이션을 시작한다.
     }
 
+    // 착수 순간 돌이 살짝 튀고 나뭇가루가 퍼진다.
+    private void playPlaceEffect(int x, int y, int z, Sphere stone) {
+        Timeline pop = new Timeline(
+            new KeyFrame(Duration.ZERO, new KeyValue(stone.scaleXProperty(), 1), new KeyValue(stone.scaleYProperty(), STONE_FLATNESS), new KeyValue(stone.scaleZProperty(), 1)),
+            new KeyFrame(Duration.millis(70), new KeyValue(stone.scaleXProperty(), 1.18), new KeyValue(stone.scaleYProperty(), STONE_FLATNESS * 1.18), new KeyValue(stone.scaleZProperty(), 1.18)),
+            new KeyFrame(Duration.millis(170), new KeyValue(stone.scaleXProperty(), 1), new KeyValue(stone.scaleYProperty(), STONE_FLATNESS), new KeyValue(stone.scaleZProperty(), 1))
+        );
+        pop.play();
+        Color[] colors = {Color.web("#c99b61"), Color.web("#e4c38c"), Color.web("#ad7d48")};
+        for (int i = 0; i < 8; i++) {
+            double angle = i * Math.PI / 4;
+            double dx = Math.cos(angle);
+            double dz = Math.sin(angle);
+            Sphere dust = new Sphere(1.8, 8);
+            dust.setMaterial(new PhongMaterial(colors[i % colors.length]));
+            double edge = RADIUS + 0.8;
+            dust.setTranslateX(position(x) + dx * edge);
+            double surface = stoneY(y) + STONE_HEIGHT / 2 - 0.5; // 돌 아랫면 가장자리이다.
+            dust.setTranslateY(surface);
+            dust.setTranslateZ(position(z) + dz * edge);
+            dust.setMouseTransparent(true);
+            marks.getChildren().add(dust);
+            Timeline puff = new Timeline(
+                new KeyFrame(Duration.millis(320), new KeyValue(dust.translateXProperty(), position(x) + dx * (edge + 13)), new KeyValue(dust.translateYProperty(), surface - 3.5), new KeyValue(dust.translateZProperty(), position(z) + dz * (edge + 13)), new KeyValue(dust.opacityProperty(), 0), new KeyValue(dust.scaleXProperty(), 0.5), new KeyValue(dust.scaleYProperty(), 0.5), new KeyValue(dust.scaleZProperty(), 0.5))
+            );
+            puff.setOnFinished(e -> marks.getChildren().remove(dust));
+            puff.play();
+        }
+    }
     public boolean isBusy() { // 낙하 중인지 화면 클래스가 확인한다.
         return busy; // 낙하 중이면 true이다.
     }
@@ -270,11 +320,9 @@ public class BoardView extends StackPane { // 일반 화면 안에 3D 보드를 
             return; // 미리보기 돌을 그리지 않는다.
         }
         app.showHover(text + " / " + (floor + 1) + "층"); // 놓일 층까지 보여 준다.
-        Color color = Color.WHITE; // 기본 미리보기 색은 백돌이다.
-        if (game.getTurn() == 1) { // 흑돌 차례인 경우이다.
-            color = Color.BLACK; // 검정 미리보기를 사용한다.
-        }
-        preview.setMaterial(new PhongMaterial(color)); // 차례에 맞는 색을 적용한다.
+        int color = game.getTurn();
+        preview.setMaterial(stoneMaterial(color)); // 실제 돌과 같은 표면 광택이다.
+        preview.setOpacity(color == 1 ? 0.55 : 0.35); // 흑돌은 하이라이트가 보이게 조금 진하게 한다.
         preview.setTranslateX(position(hoverX)); // 미리보기의 가로 위치이다.
         preview.setTranslateY(stoneY(floor)); // 미리보기의 층 위치이다.
         preview.setTranslateZ(position(hoverZ)); // 미리보기의 앞뒤 위치이다.
@@ -317,7 +365,8 @@ public class BoardView extends StackPane { // 일반 화면 안에 3D 보드를 
     private void showWin() { // 승리한 돌들에 금색 테두리를 붙인다.
         for (int i = 0; i < game.getWinningStones().size(); i++) { // 승리한 직선의 돌들을 확인한다.
             int[] point = game.getWinningStones().get(i); // 돌의 세 좌표를 읽는다.
-            Sphere mark = new Sphere(RADIUS + 2, 12); // 돌보다 조금 큰 구이다.
+            Sphere mark = new Sphere(RADIUS + 2, 24); // 돌보다 조금 큰 둥근 테두리이다.
+            mark.setScaleY(STONE_FLATNESS); // 돌의 납작한 모양을 따른다.
             mark.setDrawMode(DrawMode.LINE); // 면 대신 선으로 표시한다.
             mark.setCullFace(CullFace.NONE); // 안쪽 선도 보이게 한다.
             mark.setMaterial(new PhongMaterial(Color.GOLD)); // 승리 표시를 금색으로 정한다.
