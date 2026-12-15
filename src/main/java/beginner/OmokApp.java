@@ -47,9 +47,13 @@ public class OmokApp extends Application { // JavaFX 화면을 만드는 클래�
 
     @Override // 부모 클래스 Application에 있는 start 메서드를 구현한다.
     public void start(Stage stage) { // JavaFX가 준비되면 이 메서드를 실행한다.
+        show(stage, null);
+    }
+
+    public void show(Stage stage, Runnable returnToMenu) {
         boardView = new BoardView(this, game); // 화면과 규칙을 연결한 3D 보드를 만든다.
         BorderPane root = new BorderPane(); // 화면의 전체 틀을 만든다.
-        root.setTop(makeMenu()); // 위쪽에는 메뉴와 상태 안내를 놓는다.
+        root.setTop(makeMenu(returnToMenu)); // 위쪽에는 메뉴와 상태 안내를 놓는다.
         root.setCenter(boardView); // 가운데에는 3D 보드를 놓는다.
         VBox bottom = new VBox(5); // 아래쪽에 두 줄 안내를 넣는다.
         bottom.setPadding(new Insets(10)); // 안내 주변에 여백을 둔다.
@@ -67,15 +71,25 @@ public class OmokApp extends Application { // JavaFX 화면을 만드는 클래�
         stage.setMinWidth(Math.min(600, screen.getWidth())); // 너무 좁게 줄이지 않도록 한다.
         stage.setMinHeight(Math.min(480, screen.getHeight())); // 보드가 보일 최소 높이를 정한다.
         stage.show(); // 완성한 창을 보여 준다.
+        stage.sizeToScene();
     }
 
-    private VBox makeMenu() { // 게임을 구현하기 전에 위쪽 화면 틀을 만든다.
+    private VBox makeMenu(Runnable returnToMenu) { // 위쪽 화면 틀을 만든다.
         Button settings = new Button("시점 설정"); // 카메라 방향을 고르는 버튼이다.
         Button stats = new Button("통계"); // 돌 개수와 높이를 보는 버튼이다.
         Button history = new Button("전적"); // DB에 저장된 경기 기록을 보는 버튼이다.
         Button restart = new Button("새 게임"); // 게임을 처음부터 시작하는 버튼이다.
         FlowPane buttons = new FlowPane(10, 8); // 메뉴 버튼을 줄에 맞게 배치한다.
         buttons.getChildren().addAll(settings, undo, redo, stats, history, restart); // 메뉴 버튼을 순서대로 넣는다.
+        if (returnToMenu != null) {
+            Button back = new Button("시작 화면");
+            back.setOnAction(event -> {
+                clock.stop();
+                boardView.cancelDrop();
+                returnToMenu.run();
+            });
+            buttons.getChildren().add(back);
+        }
         white.setStroke(Color.GRAY); // 흰 돌이 배경에서도 보이도록 테두리를 준다.
         HBox colors = new HBox(6, black, new Label("흑"), white, new Label("백")); // 돌 색과 차례 표시를 묶는다.
         Tooltip.install(colors, new Tooltip("첫 수는 흑돌입니다. 첫 수 뒤에 2P가 진영을 선택합니다.")); // 파이 룰 설명이다.
