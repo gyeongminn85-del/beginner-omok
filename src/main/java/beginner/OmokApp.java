@@ -1,5 +1,7 @@
 package beginner; // 새로운 오목 프로그램의 패키지이다.
 
+import java.sql.SQLException; // DB 저장 중 발생하는 오류를 처리한다.
+
 import javafx.animation.Animation; // 타이머의 무한 반복을 설정한다.
 import javafx.animation.KeyFrame; // 1초마다 실행할 동작을 지정한다.
 import javafx.animation.Timeline; // 경과 시간을 재는 타이머이다.
@@ -8,6 +10,7 @@ import javafx.geometry.Insets; // 화면 가장자리의 여백을 정한다.
 import javafx.geometry.Pos; // 버튼과 글자의 정렬 방향을 정한다.
 import javafx.geometry.Rectangle2D; // 모니터에서 사용할 수 있는 화면 범위이다.
 import javafx.scene.Scene; // 창 안에 표시할 전체 장면이다.
+import javafx.scene.control.Alert; // DB 저장 오류를 안내하는 창이다.
 import javafx.scene.control.Button; // 사용자가 누르는 버튼이다.
 import javafx.scene.control.Label; // 안내 문구를 보여 준다.
 import javafx.scene.control.Tooltip; // 버튼 위에 마우스를 올리면 설명을 보여 준다.
@@ -39,6 +42,8 @@ public class OmokApp extends Application { // JavaFX 화면을 만드는 클래�
     private FlowPane pieRow = new FlowPane(10, 8); // 파이 룰 안내와 선택 버튼을 담는다.
     private Timeline clock; // 1초마다 시간을 늘리는 타이머이다.
     private int seconds = 0; // 게임을 시작한 뒤 지난 초이다.
+    private final MatchRecordRepository recordRepository = new MatchRecordRepository(); // DB 전적 저장 담당 객체이다.
+    private boolean resultSaved = false; // 같은 판의 결과를 중복 저장하지 않도록 확인한다.
 
     @Override // 부모 클래스 Application에 있는 start 메서드를 구현한다.
     public void start(Stage stage) { // JavaFX가 준비되면 이 메서드를 실행한다.
@@ -67,9 +72,10 @@ public class OmokApp extends Application { // JavaFX 화면을 만드는 클래�
     private VBox makeMenu() { // 게임을 구현하기 전에 위쪽 화면 틀을 만든다.
         Button settings = new Button("시점 설정"); // 카메라 방향을 고르는 버튼이다.
         Button stats = new Button("통계"); // 돌 개수와 높이를 보는 버튼이다.
+        Button history = new Button("전적"); // DB에 저장된 경기 기록을 보는 버튼이다.
         Button restart = new Button("새 게임"); // 게임을 처음부터 시작하는 버튼이다.
         FlowPane buttons = new FlowPane(10, 8); // 메뉴 버튼을 줄에 맞게 배치한다.
-        buttons.getChildren().addAll(settings, undo, redo, stats, restart); // 메뉴 버튼을 순서대로 넣는다.
+        buttons.getChildren().addAll(settings, undo, redo, stats, history, restart); // 메뉴 버튼을 순서대로 넣는다.
         white.setStroke(Color.GRAY); // 흰 돌이 배경에서도 보이도록 테두리를 준다.
         HBox colors = new HBox(6, black, new Label("흑"), white, new Label("백")); // 돌 색과 차례 표시를 묶는다.
         Tooltip.install(colors, new Tooltip("첫 수는 흑돌입니다. 첫 수 뒤에 2P가 진영을 선택합니다.")); // 파이 룰 설명이다.
@@ -81,6 +87,7 @@ public class OmokApp extends Application { // JavaFX 화면을 만드는 클래�
         menu.setStyle("-fx-background-color: #e6e0f0;"); // 메뉴에 연보라 배경을 넣는다.
         settings.setOnAction(e -> showViews(settings)); // 시점 설정 창을 연다.
         stats.setOnAction(e -> showStats(stats)); // 통계 창을 연다.
+        history.setOnAction(e -> RecodeWindow.open(history.getScene().getWindow())); // 전적 버튼을 누르면 전적 창을 연다.
         restart.setOnAction(e -> restart()); // 새 게임을 시작한다.
         return menu; // 완성한 메뉴를 돌려준다.
     }
@@ -146,10 +153,32 @@ public class OmokApp extends Application { // JavaFX 화면을 만드는 클래�
     private void restart() { // 새 게임을 시작한다.
         boardView.cancelDrop(); // 이전 게임의 낙하 효과를 멈춘다.
         game.reset(); // 모든 돌과 기록을 초기화한다.
+        resultSaved = false; // 새 게임의 결과를 저장할 수 있도록 상태를 초기화한다.
         seconds = 0; // 경과 시간을 초기화한다.
         clock.stop(); // 타이머도 처음 상태로 돌린다.
         boardView.redraw(); // 빈 보드를 그린다.
         refresh(); // 첫 차례를 표시한다.
+    }
+
+    private void saveFinishedGame() { // 게임이 끝났으면 결과를 DB에 저장한다.
+        if (!game.isOver() || resultSaved) { // 진행 중이거나 이미 저장한 게임인지 확인한다.
+            return; // 저장할 결과가 없으면 끝낸다.
+        }
+
+        int winnerColor = game.getWinner(); // 승리한 돌 색을 가져온다. 무승부면 0이다.
+        int winnerPlayer = winnerColor == 0 ? 0 : game.getPlayer(winnerColor); // 승리한 사람 번호를 구한다.
+        String winnerColorName = switch (winnerColor) { // DB ENUM 형식에 맞게 돌 색을 문자열로 바꾼다.
+            case 1 -> "BLACK"; // 흑돌 승리이다.
+            case 2 -> "WHITE"; // 백돌 승리이다.
+            default -> null; // 무승부는 승리한 돌 색이 없다.
+        };
+
+        try {
+            recordRepository.save(winnerPlayer, winnerColorName, seconds, game.getMoveCount()); // 결과를 DB에 저장한다.
+            resultSaved = true; // 저장 성공 후 중복 저장을 막는다.
+        } catch (SQLException | IllegalStateException e) { // DB 접속 또는 SQL 오류를 처리한다.
+            new Alert(Alert.AlertType.ERROR, "전적 저장에 실패했습니다.\n" + e.getMessage()).show(); // 오류 내용을 창으로 알린다.
+        }
     }
 
     public void refresh() { // 게임 상태가 바뀔 때 글자와 버튼을 함께 갱신한다.
@@ -175,7 +204,7 @@ public class OmokApp extends Application { // JavaFX 화면을 만드는 클래�
             white.setOpacity(1); // 백돌 표시를 밝게 한다.
         }
         count.setText("놓은 돌: " + game.getMoveCount()); // 현재 돌 개수를 표시한다.
-        undo.setDisable(!game.canUndo() || boardView.isBusy()); // 되돌릴 수 없으면 버튼을 비활성화한다.
+        undo.setDisable(!game.canUndo() || game.isOver() || boardView.isBusy()); // 게임 종료 후에는 저장된 결과와 보드 상태가 달라지지 않게 되돌리기를 막는다.
         redo.setDisable(!game.canRedo() || game.isOver() || boardView.isBusy()); // 다시 실행할 수 없으면 비활성화한다.
         pieRow.setVisible(game.isPiePending()); // 선택할 때만 파이 룰 줄을 보여 준다.
         pieRow.setManaged(game.isPiePending()); // 숨긴 줄이 화면 공간을 차지하지 않게 한다.
@@ -187,6 +216,7 @@ public class OmokApp extends Application { // JavaFX 화면을 만드는 클래�
             clock.pause(); // 시간을 세지 않는다.
         }
         updateTime(); // 시간 안내를 갱신한다.
+        saveFinishedGame(); // 게임이 끝난 경우 전적을 한 번 저장한다.
         boardView.updatePreview(); // 선택한 칸의 다음 돌도 갱신한다.
     }
 
